@@ -4,7 +4,8 @@
     python3 build.py            draw every card from src/ and data/stats.json
     python3 build.py --refresh  first read real numbers from GitHub (needs GITHUB_TOKEN)
 
-Edit the text in CONFIG, run it, commit assets/.
+Edit the text in CONFIG, run it, commit assets/. The page is always dark: every image is a dark
+rounded panel with its own background, so it looks the same whichever theme the visitor uses.
 """
 import base64, datetime, hashlib, json, os, random, sys, urllib.request
 from html import escape
@@ -13,6 +14,10 @@ from pathlib import Path
 HERE = Path(__file__).parent
 LOGIN = "azizbektursunovme"
 W = 860
+PAD = 28  # dark margin around the content
+GAP = 5  # clear strip around a panel, so neighbours stand 10 apart
+BG = "#0d1117"
+LINK_PCT = (31, 23, 23, 23)
 LOOP = 18.0  # seconds: build, hold, clear, build again
 
 CONFIG = {
@@ -47,14 +52,9 @@ CONFIG = {
     "links": [("site", "azizbektursunov.uz"), ("telegram", "Telegram"), ("instagram", "Instagram"), ("linkedin", "LinkedIn")],
 }
 
-THEME = {
-    "dark": dict(ink="#f4f1ea", soft="#b9b3a8", mute="#8b949e", rule="#2a2f37", acc="#e8674c",
+THEME = dict(ink="#f4f1ea", soft="#b9b3a8", mute="#8b949e", rule="#2a2f37", acc="#e8674c",
                  lv=["#161b22", "#4a1a10", "#8f2e1a", "#c8442b", "#ff7a5c"],
-                 art={1: "#3a120b", 2: "#64200f", 3: "#8f2e1a", 4: "#c8442b", 5: "#e8674c", 6: "#ffb39f", 7: "#6e7681", 8: "#f4f1ea"}),
-    "light": dict(ink="#151515", soft="#4a4640", mute="#6b6660", rule="#dcd6c8", acc="#b03a23",
-                  lv=["#ece8df", "#f3c5b8", "#e58a73", "#c8442b", "#8a2814"],
-                  art={1: "#4a160c", 2: "#7a2613", 3: "#a63720", 4: "#c8442b", 5: "#e0705a", 6: "#f2a896", 7: "#a39e94", 8: "#151515"}),
-}
+                 art={1: "#3a120b", 2: "#64200f", 3: "#8f2e1a", 4: "#c8442b", 5: "#e8674c", 6: "#ffb39f", 7: "#6e7681", 8: "#f4f1ea"})
 
 GLYPH = {
     "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"], "B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
@@ -89,8 +89,8 @@ FONT = "".join(
 class Card:
     """One SVG. Elements get a build-in delay; without animation support everything is simply visible."""
 
-    def __init__(self, mode, h, title, w=W, seed=7):
-        self.t, self.h, self.w, self.title = THEME[mode], h, w, title
+    def __init__(self, h, title, w=W, seed=7):
+        self.t, self.h, self.w, self.title = THEME, h, w, title
         self.out, self.delays, self.rng = [], set(), random.Random(seed)
 
     def cls(self, delay):
@@ -120,18 +120,23 @@ class Card:
         self.text(22, 17, name, .08, 15, bold=True)
         self.text(22 + len(name) * 9.0 + 14, 17, cmd, .2, 14, self.t["mute"])
 
-    def svg(self):
-        css = FONT + "text{font-family:JBM,ui-monospace,Menlo,Consolas,monospace}"
-        css += "@keyframes b{0%{opacity:0}2.5%{opacity:1}94%{opacity:1}97%,100%{opacity:0}}"
-        css += f"path,text,.g{{animation:b {LOOP:g}s linear infinite both}}"
-        css += "".join(f".d{k}{{animation-delay:{k * .08:.2f}s}}" for k in sorted(self.delays) if k)
-        css += "@media(prefers-reduced-motion:reduce){path,text,.g{animation:none}}"
-        return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.w} {self.h}" width="{self.w}" height="{self.h}" role="img" aria-label="{escape(self.title)}">'
-                f"<title>{escape(self.title)}</title><style>{css}</style>{''.join(self.out)}</svg>\n")
+
+def svg(cards, w, h, title, inset=(0, 0, 0, 0)):
+    """Place (x, y, card) on one dark rounded panel. inset: clear space left, top, right, bottom."""
+    css = FONT + "text{font-family:JBM,ui-monospace,Menlo,Consolas,monospace}"
+    css += "@keyframes b{0%{opacity:0}2.5%{opacity:1}94%{opacity:1}97%,100%{opacity:0}}"
+    css += f"path,text,.g{{animation:b {LOOP:g}s linear infinite both}}"
+    css += "".join(f".d{k}{{animation-delay:{k * .08:.2f}s}}" for k in sorted(set().union(*(c.delays for _, _, c in cards))) if k)
+    css += "@media(prefers-reduced-motion:reduce){path,text,.g{animation:none}}"
+    l, t, r, b = inset
+    bg = f'<rect x="{l + .5:g}" y="{t + .5:g}" width="{w - l - r - 1:g}" height="{h - t - b - 1:g}" rx="12" fill="{BG}" stroke="{THEME["rule"]}"/>'
+    body = "".join(f'<g transform="translate({x:g} {y:g})">{"".join(c.out)}</g>' for x, y, c in cards)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="{escape(title)}">'
+            f"<title>{escape(title)}</title><style>{css}</style>{bg}{body}</svg>\n")
 
 
-def hero(m):
-    c = Card(m, 372, f"{CONFIG['name'].title()}, {CONFIG['tagline']}")
+def hero():
+    c = Card(372, f"{CONFIG['name'].title()}, {CONFIG['tagline']}")
     t, p = c.t, 7
     c.cells([(x * p, y * p + 4, t["art"][v], .1 + c.rng.random() * 1.7 + (1.0 if v > 6 else 0)) for y, r in enumerate(ART) for x, v in enumerate(r) if v], 6)
     # name, lit inside a strip of quiet contribution cells
@@ -159,14 +164,14 @@ def hero(m):
     c.text(x0, 262, CONFIG["sub"], 3.0, 13.5, t["soft"])
     c.cells([(x0, 281, t["acc"], 3.3)], 9)
     c.text(x0 + 17, 290, CONFIG["place"], 3.3, 13, t["mute"])
-    c.cells([(x0 + 210, 281, "#3fb950" if m == "dark" else "#1a7f37", 3.5)], 9)
+    c.cells([(x0 + 210, 281, "#3fb950", 3.5)], 9)
     c.text(x0 + 227, 290, CONFIG["status"], 3.5, 13, t["mute"])
     return c
 
 
-def about(m):
+def about():
     rows = CONFIG["log"]
-    c = Card(m, 44 + len(rows) * 30, "About, as a git log")
+    c = Card(44 + len(rows) * 30, "About, as a git log")
     c.head("about", "git log --graph --oneline")
     for i, (msg, year) in enumerate(rows):
         y, d = 50 + i * 30, .5 + i * .32
@@ -183,8 +188,8 @@ def about(m):
     return c
 
 
-def stack(m):
-    c = Card(m, 140, "Stack: " + ", ".join(n for _, n in CONFIG["stack"]))
+def stack():
+    c = Card(140, "Stack: " + ", ".join(n for _, n in CONFIG["stack"]))
     c.head("stack", "ls ~/stack")
     step = W / len(CONFIG["stack"])
     for i, (k, n) in enumerate(CONFIG["stack"]):
@@ -195,8 +200,8 @@ def stack(m):
     return c
 
 
-def palettes(m):
-    c = Card(m, 164, "Brand palettes: " + ", ".join(b for b, _ in CONFIG["brands"]))
+def palettes():
+    c = Card(164, "Brand palettes: " + ", ".join(b for b, _ in CONFIG["brands"]))
     c.head("palettes", "cat ~/brands/*/colors")
     cols, rows, q = 15, 5, 13
     for i, (name, pal) in enumerate(CONFIG["brands"]):
@@ -205,7 +210,7 @@ def palettes(m):
             f = pal[x * len(pal) // cols]
             items += [(x0 + x * q, 38 + y * q, f, .4 + i * .3 + (x + y) * .05) for y in range(rows)]
         c.cells(items, 11, 2)
-        # hairline so near-black and near-white swatches keep their edge on either theme
+        # hairline so near-black and near-white swatches keep their edge
         c.raw(f'<g class="g {c.cls(1.2 + i * .3)}" fill="none" stroke="{c.t["rule"]}">' + "".join(
             f'<rect x="{x0 + x * q + .5:g}" y="{38 + y * q + .5:g}" width="10" height="10" rx="2"/>' for x in range(cols) for y in range(rows)) + "</g>")
         c.text(x0, 126, name, .9 + i * .3, 13.5, bold=True)
@@ -213,8 +218,8 @@ def palettes(m):
     return c
 
 
-def streak(m, s):
-    c = Card(m, 190, "Contributions in the last year")
+def streak(s):
+    c = Card(190, "Contributions in the last year")
     c.head("streak", "git shortlog --since=1.year")
     q, days = 12.4, s.get("days") or []
     if days:
@@ -240,17 +245,15 @@ def streak(m, s):
     return c
 
 
-def projects(m):
-    c = Card(m, 30, "Projects")
+def projects():
+    c = Card(30, "Projects")
     c.head("projects", "gh repo list --pinned")
     return c
 
 
-def project(m, i, p):
+def project(i, p):
     key, name, desc, tag, col = p
-    c = Card(m, 132, f"{name}. {' '.join(desc)}", w=420, seed=i)
-    c.raw(f'<rect class="g d0" x=".5" y=".5" width="419" height="131" rx="8" fill="none" stroke="{c.t["rule"]}"/>')
-    c.delays.add(0)
+    c = Card(132, f"{name}. {' '.join(desc)}", w=420, seed=i)
     c.cells([(16, 20, col, .3)], 12, 2)
     c.text(38, 31, name, .4, 15.5, c.t["acc"], True)
     for j, l in enumerate(desc):
@@ -260,17 +263,17 @@ def project(m, i, p):
     return c
 
 
-def link(m, i, l):
+def link(i, l):
     key, name = l
     w = int(44 + len(name) * 8.5 + 14)
-    c = Card(m, 34, name, w=w)
+    c = Card(34, name, w=w)
     c.cells([(6 + x * 1.3, 4 + y * 1.3, c.t["acc"], .1 + i * .15 + c.rng.random() * .4) for y, r in enumerate(ICONS[key]) for x, v in enumerate(r) if v == "2" or (v == "1" and key in ("instagram", "telegram"))], 1.2, .2)
     c.text(40, 22, name, .3 + i * .15, 14, bold=True)
     return c
 
 
-def push(m):
-    c = Card(m, 62, "git push origin main, done")
+def push():
+    c = Card(62, "git push origin main, done")
     c.cells([(0, 6, c.t["acc"], 0)], 12)
     c.text(22, 17, "$ git push origin main", .1, 14, bold=True)
     n = 66
@@ -302,12 +305,25 @@ def main():
     s = json.loads(f.read_text()) if f.exists() else {}
     out = HERE / "assets"
     out.mkdir(exist_ok=True)
-    for m in THEME:
-        cards = {"hero": hero(m), "about": about(m), "stack": stack(m), "palettes": palettes(m), "streak": streak(m, s), "projects": projects(m), "push": push(m)}
-        cards |= {f"project-{p[0]}": project(m, i, p) for i, p in enumerate(CONFIG["projects"])}
-        cards |= {f"link-{l[0]}": link(m, i, l) for i, l in enumerate(CONFIG["links"])}
-        for k, c in cards.items():
-            (out / f"{k}-{m}.svg").write_text(c.svg())
+    for old in out.glob("*.svg"):
+        old.unlink()
+    full = W + 2 * PAD
+    y, page = PAD, []
+    for c, gap in ((hero(), 18), (about(), 18), (stack(), 20), (palettes(), 18), (streak(s), 20), (projects(), 12)):
+        page.append((PAD, y, c))
+        y += c.h + gap
+    (out / "main.svg").write_text(svg(page, full, y + GAP, f"{CONFIG['name'].title()}. {CONFIG['tagline']}", (0, 0, 0, GAP)))
+    half = full / 2
+    for i, p in enumerate(CONFIG["projects"]):
+        c, right = project(i, p), i % 2
+        inset = (GAP if right else 0, GAP, 0 if right else GAP, GAP)
+        (out / f"project-{p[0]}.svg").write_text(svg([(inset[0] + (half - GAP - c.w) / 2, GAP + 6, c)], half, c.h + 2 * GAP + 12, c.title, inset))
+    for i, l in enumerate(CONFIG["links"]):
+        c, w = link(i, l), full * LINK_PCT[i] / 100  # same percentages as the widths in README.md
+        inset = (GAP if i else 0, GAP, GAP if i < len(CONFIG["links"]) - 1 else 0, GAP)
+        (out / f"link-{l[0]}.svg").write_text(svg([(inset[0] + (w - inset[0] - inset[2] - c.w) / 2, GAP + 11, c)], w, c.h + 2 * GAP + 22, c.title, inset))
+    c = push()
+    (out / "push.svg").write_text(svg([(PAD, GAP + 20, c)], full, c.h + GAP + 34, c.title, (0, GAP, 0, 0)))
 
 
 if __name__ == "__main__":
